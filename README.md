@@ -1,36 +1,25 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Blackjack with Friends
 
-## Getting Started
+A Next.js application using tRPC, Supabase, Drizzle, Tailwind CSS, and shadcn/ui.
 
-First, run the development server:
+## Getting started
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+1. Install dependencies with `corepack pnpm install`.
+2. Copy `.env.example` to `.env.local` and fill in the Supabase project URL, publishable key, and database connection strings from the Supabase dashboard.
+3. Start the app with `corepack pnpm dev`.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+The application uses `DATABASE_URL` for server-side queries. Use the Supabase transaction pooler for serverless deployments; prepared statements are disabled for compatibility. Use a direct connection or session pooler for `DIRECT_DATABASE_URL`, which Drizzle Kit uses for migrations. Keep both connection strings private. For local development, use connection settings appropriate to your database, including TLS where required.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Database
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Define tables in `server/db/schema.ts`, then run `corepack pnpm db:generate` and `corepack pnpm db:migrate`. Commit generated migrations. `corepack pnpm db:studio` opens Drizzle Studio. Direct Drizzle connections do not automatically inherit a user's Supabase session or apply the user's RLS policies: authorize every operation on the server and use a suitably scoped database role.
 
-## Learn More
+## API and realtime
 
-To learn more about Next.js, take a look at the following resources:
+Add feature routers under `server/api` and combine them in the root router. Use `protectedProcedure` for authenticated operations and validate input with Zod. Supabase SSR keeps the session in cookies; proxy refreshes it, and protected API procedures verify claims independently.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Supabase Realtime provides the managed WebSocket connection. Use `subscribeToChannel` from `lib/supabase/realtime` in a client effect and return its cleanup function. Configure the relevant Realtime feature, publication, and authorization policies in Supabase before subscribing. Supabase Realtime and tRPC HTTP requests are separate transports.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Deployment and checks
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Set the same environment variables in Vercel for each environment; only the Supabase URL and publishable key belong in public variables. Apply migrations as a separate deployment step with the migration connection. Run `corepack pnpm lint`, `corepack pnpm typecheck`, and `corepack pnpm build` before deployment. Authentication, database, and Realtime integration checks require a configured Supabase project.
