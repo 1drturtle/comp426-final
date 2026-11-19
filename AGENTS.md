@@ -20,6 +20,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 ## Engineering practices
 
 - Organize feature code around clear responsibilities. Keep server-only code and credentials out of client bundles. Validate external inputs and enforce authorization at the server boundary.
+- Always use components from Shadcn, or build components using Shadcn components, unless not possible. This helps maintain a consistent design scheme.
 - Verify Supabase identities rather than trusting session data supplied by a client. Drizzle's direct database connection does not automatically apply an end user's RLS context; authorize every query and use appropriately scoped database roles.
 - Use Supabase Realtime for live communication and clean up subscriptions. Use tRPC for typed HTTP queries and mutations.
 - Favor legible code: use descriptive names, small focused functions, explicit data flow, and consistent formatting. Avoid unnecessary abstraction.
