@@ -8,7 +8,7 @@ A Next.js application using tRPC, Supabase, Drizzle, Tailwind CSS, and shadcn/ui
 2. Copy `.env.example` to `.env.local` and fill in the Supabase project URL, publishable key, and database connection strings from the Supabase dashboard.
 3. Start the app with `corepack pnpm dev`.
 
-The application uses `DATABASE_URL` for server-side queries. Use the Supabase transaction pooler for serverless deployments; prepared statements are disabled for compatibility. Use a direct connection or session pooler for `DIRECT_DATABASE_URL`, which Drizzle Kit uses for migrations. Keep both connection strings private. For local development, use connection settings appropriate to your database, including TLS where required.
+The application and Drizzle Kit use `DATABASE_URL` for database connections. Set it to the Supabase session pooler connection string, available on the free plan under **Connect** in the Supabase dashboard. Keep the connection string private. For local development, use connection settings appropriate to your database, including TLS where required.
 
 ## Database
 
