@@ -1,8 +1,8 @@
 import "server-only";
 
 import { TRPCError } from "@trpc/server";
-import { and, asc, count, eq, inArray, isNull, sql } from "drizzle-orm";
-import { SEATS_PER_TABLE } from "@/lib/blackjack/constants";
+import { and, asc, count, eq, inArray, isNull, sql, type SQLWrapper } from "drizzle-orm";
+import { SEAT_LEASE_MS, SEATS_PER_TABLE } from "@/lib/blackjack/constants";
 import { getDb, type DbTransaction } from "@/server/db";
 import { blackjackTables, profiles, roundHands, rounds, tableSeats } from "@/server/db/schema";
 
@@ -34,8 +34,23 @@ export async function requireSeat(tx: DbTransaction, tableId: string, playerId: 
   return seat;
 }
 
-export function activeRound(tableId: string) {
+export function activeRound(tableId: string | SQLWrapper) {
   return and(eq(rounds.tableId, tableId), inArray(rounds.phase, ["betting", "playing"]));
+}
+
+export async function renewSeat(tx: DbTransaction, tableId: string, playerId: string) {
+  const [seat] = await tx.update(tableSeats)
+    .set({ leaseExpiresAt: sql`clock_timestamp() + ${SEAT_LEASE_MS} * interval '1 millisecond'` })
+    .where(seatFilter(tableId, playerId)).returning();
+  assertSeat(seat);
+  return seat;
+}
+
+export function heartbeat(tableId: string, playerId: string) {
+  return getDb().transaction(async (tx) => {
+    await lockOpenTable(tx, tableId, "share");
+    await renewSeat(tx, tableId, playerId);
+  });
 }
 
 export async function notifyTable(tableId: string) {
@@ -93,10 +108,13 @@ export async function joinTable(tableId: string, playerId: string) {
     await lockOpenTable(tx, tableId);
     // Find occupied seats before assigning an available one.
     const seats = await tx.query.tableSeats.findMany({ where: eq(tableSeats.tableId, tableId) });
-    const existing = seats.find((seat) => seat.playerId === playerId);
-    if (existing) return existing;
+    if (seats.some((seat) => seat.playerId === playerId)) return renewSeat(tx, tableId, playerId);
 
+    // Account deletion can release a seat while its hand still occupies that round's position.
+    const hands = await tx.select({ seatNumber: roundHands.seatNumber }).from(roundHands)
+      .innerJoin(rounds, eq(roundHands.roundId, rounds.id)).where(activeRound(tableId));
     const occupied = new Set(seats.map((seat) => seat.seatNumber));
+    for (const hand of hands) occupied.add(hand.seatNumber);
     const nextSeat = Array.from({ length: SEATS_PER_TABLE }, (_, index) => index + 1)
       .find((seatNumber) => !occupied.has(seatNumber));
     if (nextSeat === undefined) throw new TRPCError({ code: "CONFLICT", message: "This table is full." });

@@ -22,9 +22,33 @@ The `profiles` table is linked to Supabase Auth by user ID. The migration backfi
 
 Add feature routers under `server/api` and combine them in the root router. Use `protectedProcedure` for authenticated operations and validate input with Zod. Supabase SSR keeps the session in cookies; proxy refreshes it, and protected API procedures verify claims independently.
 
-The `blackjack` router provides lobby, seating, table state, wagering, turn, profile, and chat procedures. Table details and chat require a seat. Clients should use `useLiveTable(tableId)` after joining. It subscribes to private table broadcasts, refreshes data through tRPC, and asks the server to advance expired rounds. If every player disconnects, the next seated player who visits resumes advancement.
+The `blackjack` router provides lobby, seating, table state, wagering, turn, profile, and chat procedures. Table details and chat require a seat. Use `useLiveTable(tableId)` while seated. It subscribes to private table broadcasts, refreshes data through tRPC, and renews the seat every 10 seconds. After 45 seconds without a heartbeat or gameplay action, the server auto-stands the player when their turn comes up. An expired seat is released once any active wager has settled. Reconnecting before release renews the seat.
 
 Disable public access in the project's Realtime settings to enforce private channels. The migration authorizes seated users to receive table invalidations. Verify in a development Supabase project that a second seated client sees updates, an unseated client cannot subscribe or read chat, and each of two accounts can upload only its own avatar.
+
+## Round maintenance
+
+Configure a scheduler so rounds settle even when every player disconnects. Set `BLACKJACK_CRON_SECRET` in the app environment to a randomly generated secret. Enable Supabase Cron and `pg_net`, then use Supabase Vault to store the deployed HTTPS origin as `blackjack_app_origin` (without a trailing slash) and the same secret as `blackjack_cron_secret`. Run this SQL in the project for that deployment.
+
+```sql
+select cron.schedule(
+  'blackjack-round-maintenance',
+  '10 seconds',
+  $$
+  select net.http_post(
+    url := (select decrypted_secret from vault.decrypted_secrets where name = 'blackjack_app_origin')
+      || '/api/internal/blackjack/tick',
+    headers := jsonb_build_object(
+      'Authorization', 'Bearer ' ||
+        (select decrypted_secret from vault.decrypted_secrets where name = 'blackjack_cron_secret')
+    ),
+    timeout_milliseconds := 8000
+  );
+  $$
+);
+```
+
+On a development deployment, place a solo wager, close the table tab, and wait for the seat lease and the next maintenance tick. The round should settle normally and the seat should become available. The endpoint returns HTTP 200 on a successful tick.
 
 ## Deployment and checks
 

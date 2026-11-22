@@ -3,7 +3,7 @@ import {
   bigint, check, index, integer, jsonb, pgEnum, pgPolicy, pgSchema, pgTable, text, timestamp,
   unique, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
-import { SEATS_PER_TABLE, STARTING_CHIPS } from "../../lib/blackjack/constants";
+import { SEAT_LEASE_MS, SEATS_PER_TABLE, STARTING_CHIPS } from "../../lib/blackjack/constants";
 import type { Card } from "../blackjack/rules";
 
 // Supabase owns auth.users; only its primary key is referenced by this schema.
@@ -42,8 +42,11 @@ export const tableSeats = pgTable("table_seats", {
   tableId: uuid("table_id").notNull().references(() => blackjackTables.id),
   seatNumber: integer("seat_number").notNull(),
   joinedAt: instant("joined_at").notNull().defaultNow(),
+  leaseExpiresAt: instant("lease_expires_at").notNull()
+    .default(sql`now() + interval '${sql.raw(String(SEAT_LEASE_MS))} milliseconds'`),
 }, (table) => [
   unique("table_seats_table_seat_unique").on(table.tableId, table.seatNumber),
+  index("table_seats_lease_idx").on(table.leaseExpiresAt),
   check("table_seats_number_range", sql`${table.seatNumber} between 1 and ${sql.raw(String(SEATS_PER_TABLE))}`),
 ]).enableRLS();
 

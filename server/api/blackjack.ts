@@ -6,7 +6,7 @@ import { z } from "zod";
 import { AVATAR_BUCKET, avatarPath } from "@/lib/blackjack/constants";
 import { chatHistory, myProfile, sendMessage, tableState } from "@/server/blackjack/queries";
 import { advanceRound, openRound, placeBet, playTurn } from "@/server/blackjack/rounds";
-import { closeTable, createTable, joinTable, leaveTable, listTables, notifyTable } from "@/server/blackjack/tables";
+import { closeTable, createTable, heartbeat, joinTable, leaveTable, listTables, notifyTable } from "@/server/blackjack/tables";
 import { getDb } from "@/server/db";
 import { profiles } from "@/server/db/schema";
 import { createTRPCRouter, protectedProcedure } from "./trpc";
@@ -17,6 +17,8 @@ const roundInput = tableInput.extend({ roundId: z.uuid() });
 export const blackjackRouter = createTRPCRouter({
   lobby: protectedProcedure.query(({ ctx }) => listTables(ctx.claims.sub)),
   state: protectedProcedure.input(tableInput).query(({ ctx, input }) => tableState(input.tableId, ctx.claims.sub)),
+  heartbeat: protectedProcedure.input(tableInput)
+    .mutation(({ ctx, input }) => heartbeat(input.tableId, ctx.claims.sub)),
   profile: protectedProcedure.query(({ ctx }) => myProfile(ctx.claims.sub)),
   createTable: protectedProcedure.input(z.object({ name: z.string().trim().min(1).max(60) }))
     .mutation(({ ctx, input }) => createTable(ctx.claims.sub, input.name)),

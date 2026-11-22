@@ -3,14 +3,31 @@
 import { useEffect } from "react";
 import { subscribeToChannel } from "@/lib/supabase/realtime";
 import { trpc } from "@/lib/trpc/client";
-import { tableTopic } from "./constants";
+import { SEAT_HEARTBEAT_MS, tableTopic } from "./constants";
 
 export function useLiveTable(tableId: string) {
   const utils = trpc.useUtils();
   const state = trpc.blackjack.state.useQuery({ tableId }, { refetchInterval: 5_000 });
+  const { mutate: heartbeat } = trpc.blackjack.heartbeat.useMutation();
   const { mutate: advance } = trpc.blackjack.advance.useMutation({
     onSuccess: () => utils.blackjack.state.invalidate({ tableId }),
   });
+
+  useEffect(() => {
+    function renewSeat() {
+      heartbeat({ tableId });
+    }
+
+    renewSeat();
+    const interval = window.setInterval(renewSeat, SEAT_HEARTBEAT_MS);
+    window.addEventListener("online", renewSeat);
+    window.addEventListener("focus", renewSeat);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("online", renewSeat);
+      window.removeEventListener("focus", renewSeat);
+    };
+  }, [heartbeat, tableId]);
 
   useEffect(() => {
     function refresh() {
