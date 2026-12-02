@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
-  bigint, check, index, integer, jsonb, pgEnum, pgPolicy, pgSchema, pgTable, text, timestamp,
+  bigint, check, index, integer, jsonb, pgEnum, pgPolicy, pgSchema, pgTable, primaryKey, text, timestamp,
   unique, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
 import { SEAT_LEASE_MS, SEATS_PER_TABLE, STARTING_CHIPS } from "../../lib/blackjack/constants";
@@ -90,6 +90,14 @@ export const roundHands = pgTable("round_hands", {
     (${table.outcome} is null and ${table.chipsReturned} is null)
     or (${table.outcome} is not null and ${table.chipsReturned} is not null and ${table.chipsReturned} >= 0)
   `),
+]).enableRLS();
+
+export const roundPasses = pgTable("round_passes", {
+  roundId: uuid("round_id").notNull().references(() => rounds.id, { onDelete: "cascade" }),
+  playerId: uuid("player_id").notNull().references(() => profiles.id, { onDelete: "cascade" }),
+}, (table) => [
+  primaryKey({ columns: [table.roundId, table.playerId] }),
+  index("round_passes_player_idx").on(table.playerId),
 ]).enableRLS();
 
 export const chatMessages = pgTable("chat_messages", {
