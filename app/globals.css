@@ -1,6 +1,11 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
+@keyframes blackjack-card-arrive {
+  from { opacity: 0; transform: translateY(-0.65rem) scale(0.94); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
 @custom-variant dark (&:is(.dark *));
 
 :root {

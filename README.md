@@ -24,6 +24,13 @@ Add feature routers under `server/api` and combine them in the root router. Use 
 
 The `blackjack` router provides lobby, seating, table state, wagering, turn, profile, and chat procedures. Table details and chat require a seat. Use `useLiveTable(tableId)` while seated. It subscribes to private table broadcasts, refreshes data through tRPC, and renews the seat every 10 seconds. After 45 seconds without a heartbeat or gameplay action, the server auto-stands the player when their turn comes up. An expired seat is released once any active wager has settled. Reconnecting before release renews the seat.
 
+Any seated player can open betting. Players choose a fixed chip amount in the table UI or pass for the round. The server deals when all active seats have responded or the betting deadline arrives. With no wagers, it cancels the round.
+
+After settlement, clients follow a shared dealer reveal schedule. Opening a new round or closing the table must wait until the reveal and a short result display finish. A settled round's `deadline_at` stores the start of the reveal; older rounds with no deadline remain immediately available.
+
+The card placement sound, `card-place-2.ogg`, is from [Casino Audio by Kenney](https://kenney.nl/assets/casino-audio) and is licensed under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+The win and loss sounds are from [Oldschool win and die jump and run sounds by sauer2](https://opengameart.org/content/oldschool-win-and-die-jump-and-run-sounds), also licensed under CC0.
+
 Disable public access in the project's Realtime settings to enforce private channels. The migration authorizes seated users to receive table invalidations. Verify in a development Supabase project that a second seated client sees updates, an unseated client cannot subscribe or read chat, and each of two accounts can upload only its own avatar.
 
 ## Round maintenance
