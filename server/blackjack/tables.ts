@@ -2,7 +2,7 @@ import "server-only";
 
 import { TRPCError } from "@trpc/server";
 import { and, asc, count, eq, inArray, isNull, sql, type SQLWrapper } from "drizzle-orm";
-import { SEAT_LEASE_MS, SEATS_PER_TABLE } from "@/lib/blackjack/constants";
+import { dealerRevealEnd, SEAT_LEASE_MS, SEATS_PER_TABLE } from "@/lib/blackjack/constants";
 import { getDb, type DbTransaction } from "@/server/db";
 import { blackjackTables, profiles, roundHands, rounds, tableSeats } from "@/server/db/schema";
 
@@ -36,6 +36,18 @@ export async function requireSeat(tx: DbTransaction, tableId: string, playerId: 
 
 export function activeRound(tableId: string | SQLWrapper) {
   return and(eq(rounds.tableId, tableId), inArray(rounds.phase, ["betting", "playing"]));
+}
+
+export async function assertRevealFinished(tx: DbTransaction, tableId: string) {
+  const latest = await tx.query.rounds.findFirst({
+    where: eq(rounds.tableId, tableId),
+    columns: { phase: true, deadlineAt: true, dealerCards: true },
+    orderBy: (round, { desc }) => [desc(round.createdAt), desc(round.id)],
+  });
+  if (latest?.phase === "settled" && latest.deadlineAt
+    && Date.now() < dealerRevealEnd(latest.deadlineAt.getTime(), latest.dealerCards.length)) {
+    throw new TRPCError({ code: "CONFLICT", message: "Wait for the dealer's cards to finish." });
+  }
 }
 
 export async function renewSeat(tx: DbTransaction, tableId: string, playerId: string) {
@@ -122,20 +134,6 @@ export async function joinTable(tableId: string, playerId: string) {
   });
 }
 
-export async function leaveTable(tableId: string, playerId: string) {
-  return getDb().transaction(async (tx) => {
-    await lockOpenTable(tx, tableId);
-    await requireSeat(tx, tableId, playerId);
-    // Check for an unresolved wager before letting the player leave.
-    const [openHand] = await tx.select({ id: roundHands.id }).from(roundHands)
-      .innerJoin(rounds, eq(roundHands.roundId, rounds.id))
-      .where(and(activeRound(tableId), eq(roundHands.playerId, playerId))).limit(1);
-    if (openHand) throw new TRPCError({ code: "CONFLICT", message: "Wait for your wager to settle before leaving." });
-    // Release this player's seat for someone else.
-    await tx.delete(tableSeats).where(seatFilter(tableId, playerId));
-  });
-}
-
 export async function closeTable(tableId: string, playerId: string) {
   return getDb().transaction(async (tx) => {
     const table = await lockOpenTable(tx, tableId);
@@ -143,6 +141,7 @@ export async function closeTable(tableId: string, playerId: string) {
     // Check that the table has no active round before closing it.
     const active = await tx.query.rounds.findFirst({ where: activeRound(tableId), columns: { id: true } });
     if (active) throw new TRPCError({ code: "CONFLICT", message: "Wait for the round to finish before closing." });
+    await assertRevealFinished(tx, tableId);
     // Remove the table from the lobby while preserving its history.
     await tx.update(blackjackTables).set({ closedAt: new Date() }).where(eq(blackjackTables.id, tableId));
     // Release all seats so players can join other tables.

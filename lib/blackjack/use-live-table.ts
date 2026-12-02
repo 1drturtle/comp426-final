@@ -52,7 +52,7 @@ export function useLiveTable(tableId: string) {
     };
   }, [tableId, utils]);
 
-  const deadline = state.data?.round?.deadlineAt;
+  const deadline = state.data?.round?.phase === "settled" ? null : state.data?.round?.deadlineAt;
   const serverTime = state.data?.serverTime;
   useEffect(() => {
     if (!deadline || serverTime === undefined) return;

@@ -2,11 +2,11 @@ import "server-only";
 
 import { TRPCError } from "@trpc/server";
 import { and, asc, eq, exists, gt, gte, isNull, lte, notExists, or, sql } from "drizzle-orm";
-import { BETTING_WINDOW_MS, TURN_WINDOW_MS } from "@/lib/blackjack/constants";
+import { BETTING_WINDOW_MS, TURN_WINDOW_MS, OPENING_CARD_INTERVAL_MS, DEALER_REVEAL_BUFFER_MS } from "@/lib/blackjack/constants";
 import { getDb, type DbTransaction } from "@/server/db";
-import { blackjackTables, profiles, roundHands, rounds, tableSeats } from "@/server/db/schema";
+import { blackjackTables, profiles, roundHands, roundPasses, rounds, tableSeats } from "@/server/db/schema";
 import { drawCard, handValue, isBlackjack, settleHand, shuffledDeck } from "./rules";
-import { activeRound, lockOpenTable, notifyTable, renewSeat, requireSeat } from "./tables";
+import { activeRound, assertRevealFinished, lockOpenTable, notifyTable, renewSeat, requireSeat, seatFilter } from "./tables";
 
 type Round = typeof rounds.$inferSelect;
 type Hand = typeof roundHands.$inferSelect;
@@ -38,7 +38,7 @@ function saveHand(tx: DbTransaction, hand: Hand, changes: Partial<Hand>) {
   return tx.update(roundHands).set(changes).where(eq(roundHands.id, hand.id));
 }
 
-async function finishRound(tx: DbTransaction, round: Round, hands: Hand[], now: Date) {
+async function finishRound(tx: DbTransaction, round: Round, hands: Hand[], now: Date, opening = false) {
   const { dealerCards, deck } = round;
   if (hands.some((hand) => hand.status !== "bust" && hand.status !== "blackjack")) {
     while (handValue(dealerCards) < 17) dealerCards.push(drawCard(deck));
@@ -54,13 +54,16 @@ async function finishRound(tx: DbTransaction, round: Round, hands: Hand[], now: 
     }
   }
   await saveRound(tx, round, {
-    phase: "settled", dealerCards, deck: [], currentSeat: null, deadlineAt: null, finishedAt: now,
+    phase: "settled", dealerCards, deck: [], currentSeat: null,
+    deadlineAt: new Date(now.getTime() + DEALER_REVEAL_BUFFER_MS
+      + (opening ? (2 * (hands.length + 1) + 1) * OPENING_CARD_INTERVAL_MS : 0)),
+    finishedAt: now,
   });
 }
 
-async function startNextTurn(tx: DbTransaction, round: Round, hands: Hand[], now: Date) {
+async function startNextTurn(tx: DbTransaction, round: Round, hands: Hand[], now: Date, opening = false) {
   if (isBlackjack(round.dealerCards)) {
-    await finishRound(tx, round, hands, now);
+    await finishRound(tx, round, hands, now, opening);
     return;
   }
 
@@ -79,7 +82,7 @@ async function startNextTurn(tx: DbTransaction, round: Round, hands: Hand[], now
   }
 
   if (!next) {
-    await finishRound(tx, round, hands, now);
+    await finishRound(tx, round, hands, now, opening);
     return;
   }
   await saveHand(tx, next, { status: "playing" });
@@ -107,13 +110,14 @@ async function dealRound(tx: DbTransaction, round: Round, hands: Hand[], now: Da
     if (isBlackjack(hand.cards)) hand.status = "blackjack";
     await saveHand(tx, hand, { cards: hand.cards, status: hand.status });
   }
-  await startNextTurn(tx, { ...round, deck, dealerCards }, hands, now);
+  await startNextTurn(tx, { ...round, deck, dealerCards }, hands, now, true);
 }
 
 export async function openRound(tableId: string, playerId: string) {
   return getDb().transaction(async (tx) => {
     await lockOpenTable(tx, tableId);
     await renewSeat(tx, tableId, playerId);
+    await assertRevealFinished(tx, tableId);
     // Check whether the table already has an active round.
     const existing = await tx.query.rounds.findFirst({ where: activeRound(tableId), columns: { id: true } });
     if (existing) throw new TRPCError({ code: "CONFLICT", message: "A round is already active." });
@@ -124,31 +128,39 @@ export async function openRound(tableId: string, playerId: string) {
   });
 }
 
-export async function placeBet(tableId: string, playerId: string, roundId: string, wager: number) {
+export function recordBettingDecision(tableId: string, playerId: string, roundId: string, wager: number | null) {
   return getDb().transaction(async (tx) => {
     await lockOpenTable(tx, tableId);
     const seat = await renewSeat(tx, tableId, playerId);
-    // Load the round fields needed to verify that it can accept the wager.
     const round = await tx.query.rounds.findFirst({
       where: and(eq(rounds.id, roundId), eq(rounds.tableId, tableId)),
-      columns: { id: true, phase: true, deadlineAt: true, revision: true },
     });
     if (!round) throw new TRPCError({ code: "NOT_FOUND", message: "Round unavailable." });
 
-    // Check for an existing wager so a retry cannot debit chips twice.
-    const existing = await tx.query.roundHands.findFirst({
-      where: and(eq(roundHands.roundId, roundId), eq(roundHands.playerId, playerId)),
-      columns: { wager: true },
-    });
-    if (existing && existing.wager === wager) return;
-    if (existing || round.phase !== "betting" || !round.deadlineAt || round.deadlineAt.getTime() <= Date.now()) {
-      throw new TRPCError({ code: "CONFLICT", message: "This round cannot accept your wager." });
+    const hands = await getHands(tx, roundId);
+    const existing = hands.find((hand) => hand.playerId === playerId);
+    const [pass] = await tx.select({ playerId: roundPasses.playerId }).from(roundPasses)
+      .where(and(eq(roundPasses.roundId, roundId), eq(roundPasses.playerId, playerId)));
+    if (existing?.wager === wager || (pass && wager === null)) return;
+    if (existing || pass) {
+      throw new TRPCError({ code: "CONFLICT", message: "You already made your betting decision for this round." });
     }
-
-    await debitChips(tx, playerId, wager);
-    // Record the wager against the player's seat in this round.
-    await tx.insert(roundHands).values({ roundId, playerId, wager, seatNumber: seat.seatNumber });
-    await saveRound(tx, round, {});
+    const now = new Date();
+    if (round.phase !== "betting" || !round.deadlineAt || round.deadlineAt <= now) {
+      throw new TRPCError({ code: "CONFLICT", message: "Betting has closed for this round." });
+    }
+    if (wager === null) {
+      await tx.insert(roundPasses).values({ roundId, playerId });
+    } else {
+      await debitChips(tx, playerId, wager);
+      const [hand] = await tx.insert(roundHands).values({ roundId, playerId, wager, seatNumber: seat.seatNumber }).returning();
+      hands.push(hand);
+      hands.sort((first, second) => first.seatNumber - second.seatNumber);
+    }
+    const [ready] = await tx.select({ id: rounds.id }).from(rounds)
+      .where(and(eq(rounds.id, roundId), bettingReady(tx, now)));
+    if (ready) await dealRound(tx, round, hands, now);
+    else await saveRound(tx, round, {});
   });
 }
 
@@ -211,8 +223,19 @@ function releaseExpiredSeats(tx: DbTransaction, tableId: string, now: Date) {
     .returning({ playerId: tableSeats.playerId });
 }
 
+function bettingReady(db: Pick<DbTransaction, "select">, now: Date) {
+  const bet = db.select({ id: roundHands.id }).from(roundHands)
+    .where(and(eq(roundHands.roundId, rounds.id), eq(roundHands.playerId, tableSeats.playerId)));
+  const pass = db.select({ playerId: roundPasses.playerId }).from(roundPasses)
+    .where(and(eq(roundPasses.roundId, rounds.id), eq(roundPasses.playerId, tableSeats.playerId)));
+  const undecided = db.select({ playerId: tableSeats.playerId }).from(tableSeats)
+    .where(and(eq(tableSeats.tableId, rounds.tableId), gt(tableSeats.leaseExpiresAt, now), notExists(bet), notExists(pass)));
+  return and(eq(rounds.phase, "betting"), notExists(undecided));
+}
+
 function roundNeedsAdvancing(db: Pick<DbTransaction, "select">, tableId: string | typeof blackjackTables.id, now: Date) {
   return and(activeRound(tableId), or(lte(rounds.deadlineAt, now),
+    bettingReady(db, now),
     and(eq(rounds.phase, "playing"), notExists(connectedTurnSeat(db, now)))));
 }
 
@@ -240,6 +263,20 @@ export function advanceRound(tableId: string, playerId: string) {
     await lockOpenTable(tx, tableId);
     await requireSeat(tx, tableId, playerId);
     return advanceLockedTable(tx, tableId);
+  });
+}
+
+export function leaveTable(tableId: string, playerId: string) {
+  return getDb().transaction(async (tx) => {
+    await lockOpenTable(tx, tableId);
+    await requireSeat(tx, tableId, playerId);
+    const [openHand] = await tx.select({ id: roundHands.id }).from(roundHands)
+      .innerJoin(rounds, eq(roundHands.roundId, rounds.id))
+      .where(and(activeRound(tableId), eq(roundHands.playerId, playerId))).limit(1);
+    if (openHand) throw new TRPCError({ code: "CONFLICT", message: "Wait for your wager to settle before leaving." });
+
+    await tx.delete(tableSeats).where(seatFilter(tableId, playerId));
+    await advanceLockedTable(tx, tableId);
   });
 }
 

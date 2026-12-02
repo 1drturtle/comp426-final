@@ -5,8 +5,8 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { AVATAR_BUCKET, avatarPath } from "@/lib/blackjack/constants";
 import { chatHistory, myProfile, sendMessage, tableState } from "@/server/blackjack/queries";
-import { advanceRound, openRound, placeBet, playTurn } from "@/server/blackjack/rounds";
-import { closeTable, createTable, heartbeat, joinTable, leaveTable, listTables, notifyTable } from "@/server/blackjack/tables";
+import { advanceRound, leaveTable, openRound, playTurn, recordBettingDecision } from "@/server/blackjack/rounds";
+import { closeTable, createTable, heartbeat, joinTable, listTables, notifyTable } from "@/server/blackjack/tables";
 import { getDb } from "@/server/db";
 import { profiles } from "@/server/db/schema";
 import { createTRPCRouter, protectedProcedure } from "./trpc";
@@ -42,9 +42,13 @@ export const blackjackRouter = createTRPCRouter({
   }),
   bet: protectedProcedure.input(roundInput.extend({ wager: z.number().int().min(2).max(100_000_000).multipleOf(2) }))
     .mutation(async ({ ctx, input }) => {
-      await placeBet(input.tableId, ctx.claims.sub, input.roundId, input.wager);
+      await recordBettingDecision(input.tableId, ctx.claims.sub, input.roundId, input.wager);
       await notifyTable(input.tableId);
     }),
+  pass: protectedProcedure.input(roundInput).mutation(async ({ ctx, input }) => {
+    await recordBettingDecision(input.tableId, ctx.claims.sub, input.roundId, null);
+    await notifyTable(input.tableId);
+  }),
   play: protectedProcedure.input(roundInput.extend({
     revision: z.number().int().nonnegative(),
     action: z.enum(["hit", "stand", "double"]),

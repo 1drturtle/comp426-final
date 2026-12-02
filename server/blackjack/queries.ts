@@ -3,7 +3,8 @@ import "server-only";
 import { TRPCError } from "@trpc/server";
 import { and, asc, count, desc, eq, sql, type SQL } from "drizzle-orm";
 import { getDb, type DbTransaction } from "@/server/db";
-import { chatMessages, profiles, roundHands, rounds, tableSeats } from "@/server/db/schema";
+import { chatMessages, profiles, roundHands, roundPasses, rounds, tableSeats } from "@/server/db/schema";
+import { handValue } from "./rules";
 import { activeRound, assertSeat, lockOpenTable, requireSeat, seatFilter } from "./tables";
 
 function findTableRound(tx: DbTransaction, where: SQL | undefined) {
@@ -40,7 +41,7 @@ export function tableState(tableId: string, playerId: string) {
     if (!round) round = await findTableRound(tx, eq(rounds.tableId, tableId));
 
     const serverTime = Date.now();
-    if (!round) return { table, seats, round: null, serverTime };
+    if (!round) return { table, seats: seats.map((seat) => ({ ...seat, bettingStatus: null })), round: null, serverTime };
 
     let dealerCards = round.dealerCards;
     if (round.phase !== "settled") dealerCards = dealerCards.slice(0, 1);
@@ -58,7 +59,28 @@ export function tableState(tableId: string, playerId: string) {
     }).from(roundHands).leftJoin(profiles, eq(profiles.id, roundHands.playerId))
       .where(eq(roundHands.roundId, round.id)).orderBy(asc(roundHands.seatNumber));
 
-    return { table, seats, round: { ...round, dealerCards, hands }, serverTime };
+    const passes = round.phase === "betting"
+      ? await tx.select({ playerId: roundPasses.playerId }).from(roundPasses).where(eq(roundPasses.roundId, round.id))
+      : [];
+    const bettors = new Set(hands.map((hand) => hand.playerId));
+    const passed = new Set(passes.map((pass) => pass.playerId));
+
+    return {
+      table,
+      seats: seats.map((seat) => ({
+        ...seat,
+        bettingStatus: round.phase !== "betting" ? null
+          : bettors.has(seat.playerId) ? "bet" as const
+          : passed.has(seat.playerId) ? "passed" as const : "pending" as const,
+      })),
+      round: {
+        ...round,
+        dealerCards,
+        dealerTotal: dealerCards.length ? handValue(dealerCards) : null,
+        hands: hands.map((hand) => ({ ...hand, total: hand.cards.length ? handValue(hand.cards) : null })),
+      },
+      serverTime,
+    };
   }, { isolationLevel: "repeatable read", accessMode: "read only" });
 }
 
