@@ -144,13 +144,35 @@ export async function myProfile(playerId: string) {
   const profile = results[0]?.profile;
   if (!profile) throw new TRPCError({ code: "NOT_FOUND", message: "Profile unavailable." });
 
+  return { ...profile, ...handStats(results) };
+}
+
+export function tablemateProfile(tableId: string, viewerId: string, playerId: string) {
+  return getDb().transaction(async (tx) => {
+    await requireSeat(tx, tableId, viewerId);
+    const results = await tx.select({
+      username: profiles.username,
+      outcome: roundHands.outcome,
+      total: count(roundHands.outcome),
+    }).from(tableSeats)
+      .innerJoin(profiles, eq(profiles.id, tableSeats.playerId))
+      .leftJoin(roundHands, eq(roundHands.playerId, tableSeats.playerId))
+      .where(seatFilter(tableId, playerId))
+      .groupBy(profiles.id, roundHands.outcome);
+
+    const profile = results[0];
+    if (!profile) throw new TRPCError({ code: "NOT_FOUND", message: "This player is no longer seated." });
+    return { username: profile.username, ...handStats(results) };
+  }, { isolationLevel: "repeatable read", accessMode: "read only" });
+}
+
+function handStats(results: { outcome: typeof roundHands.$inferSelect.outcome; total: number }[]) {
   const totals = { win: 0, loss: 0, push: 0 };
   for (const { outcome, total } of results) {
     if (outcome) totals[outcome] = total;
   }
 
   return {
-    ...profile,
     gamesPlayed: totals.win + totals.loss + totals.push,
     wins: totals.win,
     losses: totals.loss,

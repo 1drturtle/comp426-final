@@ -34,6 +34,7 @@ export function useLiveTable(tableId: string) {
       void utils.blackjack.state.invalidate({ tableId });
       void utils.blackjack.chat.invalidate({ tableId });
       void utils.blackjack.profile.invalidate();
+      void utils.blackjack.tablemateProfile.invalidate({ tableId });
     }
 
     const unsubscribe = subscribeToChannel(
@@ -45,6 +46,7 @@ export function useLiveTable(tableId: string) {
     const fallback = window.setInterval(() => {
       void utils.blackjack.chat.invalidate({ tableId });
       void utils.blackjack.profile.invalidate();
+      void utils.blackjack.tablemateProfile.invalidate({ tableId });
     }, 10_000);
     return () => {
       unsubscribe();

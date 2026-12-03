@@ -31,7 +31,7 @@ function PlayingCards({ cards, hidden = false }: { cards: PlayingCard[]; hidden?
   );
 }
 
-function Seat({ seat, hand, seatNumber, mine, active, openingCount, revealing }: {
+function Seat({ seat, hand, seatNumber, mine, active, openingCount, revealing, onViewProfile }: {
   seat: TableState["seats"][number] | undefined;
   hand: Round["hands"][number] | undefined;
   seatNumber: number;
@@ -39,6 +39,7 @@ function Seat({ seat, hand, seatNumber, mine, active, openingCount, revealing }:
   active: boolean;
   openingCount?: number;
   revealing: boolean;
+  onViewProfile: (playerId: string) => void;
 }) {
   const name = seat?.username || hand?.username || (seat || hand ? `Player ${seatNumber}` : "Open seat");
   const cards = openingCount === undefined ? hand?.cards : hand?.cards.slice(0, openingCount);
@@ -49,7 +50,19 @@ function Seat({ seat, hand, seatNumber, mine, active, openingCount, revealing }:
         <p className="text-xs font-semibold uppercase tracking-wider text-emerald-200">
           Seat {seatNumber}{mine ? " · You" : ""}
         </p>
-        <p className="break-words font-bold">{name}</p>
+        {seat && !mine ? (
+          <p className="min-w-0">
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              aria-label={`View ${name}'s profile`}
+              className="max-w-full rounded-sm font-bold wrap-anywhere underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2"
+              onClick={() => onViewProfile(seat.playerId)}
+            >
+              {name}
+            </button>
+          </p>
+        ) : <p className="break-words font-bold">{name}</p>}
         {active && <p className="text-sm font-semibold text-amber-200">{mine ? "Your turn" : "Playing"}</p>}
         {seat?.bettingStatus === "pending" && <p className="text-sm text-emerald-200">Choosing wager</p>}
         {seat?.bettingStatus === "passed" && <p className="text-sm text-emerald-200">Passed</p>}
@@ -75,11 +88,12 @@ function Seat({ seat, hand, seatNumber, mine, active, openingCount, revealing }:
   );
 }
 
-export function TableSurface({ state, playerId, dealtCards, dealerCardsShown }: {
+export function TableSurface({ state, playerId, dealtCards, dealerCardsShown, onViewProfile }: {
   state: TableState;
   playerId?: string;
   dealtCards?: number;
   dealerCardsShown?: number;
+  onViewProfile: (playerId: string) => void;
 }) {
   const { round, seats } = state;
   const dealing = dealtCards !== undefined;
@@ -111,6 +125,7 @@ export function TableSurface({ state, playerId, dealtCards, dealerCardsShown }: 
               mine={Boolean(playerId && seat?.playerId === playerId)}
               active={!dealing && round?.phase === "playing" && round.currentSeat === seatNumber}
               revealing={dealerCardsShown !== undefined}
+              onViewProfile={onViewProfile}
               openingCount={hand ? openingCount(hands.indexOf(hand)) : undefined} />;
           })}
         </ol>

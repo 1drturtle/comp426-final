@@ -4,7 +4,7 @@ import { TRPCError } from "@trpc/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { AVATAR_BUCKET, avatarPath } from "@/lib/blackjack/constants";
-import { chatHistory, myProfile, sendMessage, tableState } from "@/server/blackjack/queries";
+import { chatHistory, myProfile, sendMessage, tablemateProfile, tableState } from "@/server/blackjack/queries";
 import { advanceRound, leaveTable, openRound, playTurn, recordBettingDecision } from "@/server/blackjack/rounds";
 import { closeTable, createTable, heartbeat, joinTable, listTables, notifyTable } from "@/server/blackjack/tables";
 import { getDb } from "@/server/db";
@@ -20,6 +20,8 @@ export const blackjackRouter = createTRPCRouter({
   heartbeat: protectedProcedure.input(tableInput)
     .mutation(({ ctx, input }) => heartbeat(input.tableId, ctx.claims.sub)),
   profile: protectedProcedure.query(({ ctx }) => myProfile(ctx.claims.sub)),
+  tablemateProfile: protectedProcedure.input(tableInput.extend({ playerId: z.uuid() }))
+    .query(({ ctx, input }) => tablemateProfile(input.tableId, ctx.claims.sub, input.playerId)),
   createTable: protectedProcedure.input(z.object({ name: z.string().trim().min(1).max(60) }))
     .mutation(({ ctx, input }) => createTable(ctx.claims.sub, input.name)),
   joinTable: protectedProcedure.input(tableInput).mutation(async ({ ctx, input }) => {
@@ -64,7 +66,8 @@ export const blackjackRouter = createTRPCRouter({
   chat: protectedProcedure.input(tableInput.extend({
     limit: z.number().int().min(1).max(100).default(30),
     beforeId: z.uuid().optional(),
-  })).query(({ ctx, input }) => chatHistory(input.tableId, ctx.claims.sub, input.limit, input.beforeId)),
+    cursor: z.uuid().nullish(),
+  })).query(({ ctx, input }) => chatHistory(input.tableId, ctx.claims.sub, input.limit, input.cursor ?? input.beforeId)),
   sendMessage: protectedProcedure.input(tableInput.extend({ message: z.string().trim().min(1).max(500) }))
     .mutation(async ({ ctx, input }) => {
       const sent = await sendMessage(input.tableId, ctx.claims.sub, input.message);

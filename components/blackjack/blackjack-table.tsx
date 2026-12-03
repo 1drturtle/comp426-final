@@ -8,7 +8,9 @@ import { Card } from "@/components/ui/card";
 import { useLiveTable } from "@/lib/blackjack/use-live-table";
 import { trpc } from "@/lib/trpc/client";
 import { useAuth } from "@/lib/auth/provider";
+import { TableChat } from "./table-chat";
 import { TableControls } from "./table-controls";
+import { TablemateProfile } from "./tablemate-profile";
 import { TableSurface } from "./table-surface";
 import { playCardSound, useDealerReveal, useOpeningDeal } from "./use-opening-deal";
 
@@ -30,6 +32,7 @@ export function BlackjackTable({ tableId }: { tableId: string }) {
   const profile = trpc.blackjack.profile.useQuery(undefined, { enabled: Boolean(state.data && user) });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
   const submitting = useRef(false);
   const observedRound = useRef<{ id: string; settled: boolean } | null>(null);
   const pendingResult = useRef<{ id: string; outcome: "win" | "loss" } | null>(null);
@@ -182,8 +185,23 @@ export function BlackjackTable({ tableId }: { tableId: string }) {
             </p>
           )}
         </div>
-        <TableSurface state={state.data} playerId={user?.id} dealtCards={dealtCards} dealerCardsShown={dealerCards} />
+        <TableSurface
+          state={state.data}
+          playerId={user?.id}
+          dealtCards={dealtCards}
+          dealerCardsShown={dealerCards}
+          onViewProfile={setSelectedPlayerId}
+        />
       </div>
+      <TableChat key={tableId} tableId={tableId} />
+      {selectedPlayerId && (
+        <TablemateProfile
+          key={selectedPlayerId}
+          tableId={tableId}
+          playerId={selectedPlayerId}
+          onClose={() => setSelectedPlayerId(null)}
+        />
+      )}
     </div>
   );
 }
