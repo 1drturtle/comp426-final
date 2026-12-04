@@ -39,6 +39,12 @@ export function BlackjackTable({ tableId }: { tableId: string }) {
   const resultAudio = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
+    if (state.error?.data?.code !== "NOT_FOUND") return;
+    void utils.blackjack.lobby.invalidate();
+    router.replace("/");
+  }, [router, state.error, utils]);
+
+  useEffect(() => {
     function enableSounds() {
       document.removeEventListener("pointerdown", enableSounds);
       document.removeEventListener("keydown", enableSounds);

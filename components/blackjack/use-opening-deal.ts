@@ -49,7 +49,9 @@ export function useOpeningDeal(data: TableState | undefined, audio: HTMLAudioEle
   if (data && (!deal.observed || roundId !== deal.roundId || hasCards !== deal.hasCards)) {
     const steps = 2 * ((round?.hands.length ?? 0) + 1) + 1;
     const timeLeft = round?.deadlineAt ? Date.parse(round.deadlineAt) - data.serverTime : Infinity;
-    const animate = deal.observed && round?.phase === "playing" && hasCards && timeLeft > steps * cardInterval + 3000
+    const canAnimate = round?.phase === "playing" ? timeLeft > steps * cardInterval + 3000
+      : round?.phase === "settled" && timeLeft >= steps * cardInterval;
+    const animate = deal.observed && canAnimate && hasCards
       && (roundId !== deal.roundId || !deal.hasCards);
     setDeal({ observed: true, roundId, hasCards, steps: animate ? steps : 0, revealed: 0 });
   }

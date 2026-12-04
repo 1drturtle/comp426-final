@@ -3,7 +3,7 @@ import "server-only";
 import { TRPCError } from "@trpc/server";
 import { and, asc, count, desc, eq, sql, type SQL } from "drizzle-orm";
 import { getDb, type DbTransaction } from "@/server/db";
-import { chatMessages, profiles, roundHands, roundPasses, rounds, tableSeats } from "@/server/db/schema";
+import { blackjackTables, chatMessages, profiles, roundHands, roundPasses, rounds, tableSeats } from "@/server/db/schema";
 import { handValue } from "./rules";
 import { activeRound, assertSeat, lockOpenTable, requireSeat, seatFilter } from "./tables";
 
@@ -20,6 +20,11 @@ function findTableRound(tx: DbTransaction, where: SQL | undefined) {
 
 export function tableState(tableId: string, playerId: string) {
   return getDb().transaction(async (tx) => {
+    const [tableStatus] = await tx.select({ closedAt: blackjackTables.closedAt })
+      .from(blackjackTables).where(eq(blackjackTables.id, tableId));
+    if (!tableStatus || tableStatus.closedAt) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "This table is closed or unavailable." });
+    }
     // Verify the caller is seated and load the table details.
     const membership = await tx.query.tableSeats.findFirst({
       where: seatFilter(tableId, playerId),
