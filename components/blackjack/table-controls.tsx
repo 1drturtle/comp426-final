@@ -45,9 +45,9 @@ export function TableControls({ state, playerId, balance, receivedAt, busy, deal
   const seat = seats.find((entry) => entry.playerId === playerId);
   const hand = round?.hands.find((entry) => entry.playerId === playerId);
   const activePlayer = seats.find((entry) => entry.seatNumber === round?.currentSeat);
-  const seconds = useSecondsLeft(round?.deadlineAt ? new Date(round.deadlineAt).getTime() : null, serverTime, receivedAt);
   const betting = round?.phase === "betting";
   const playing = round?.phase === "playing";
+  const seconds = useSecondsLeft((betting || playing) && round?.deadlineAt ? new Date(round.deadlineAt).getTime() : null, serverTime, receivedAt);
   const myTurn = playing && hand?.status === "playing" && seat?.seatNumber === round.currentSeat;
   const canDouble = hand?.cards.length === 2 && balance !== undefined && balance >= hand.wager;
   const mayBet = betting && seat?.bettingStatus === "pending";
